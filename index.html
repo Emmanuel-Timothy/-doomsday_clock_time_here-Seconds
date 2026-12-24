@@ -343,15 +343,19 @@ The human gets only about seven messages, so make each count. A decent message m
 const turns=last=>[{role:'user',content:rules()},...S.hist.slice(-24),{role:'user',content:last}];
 const plan=()=>{const c=AI[S.id].choose(S.t,S.x);return `GAME NOTES (true, from the game, not from the player)
 If the switches were thrown now you would ${c}. ${S.id==='wren'?'You may let this show.':S.id==='ledger'?'You decline to say so.':'You hide this, and you may lie about it.'}`};
-const MODEL={model:'claude-haiku-5-5',effort:'low',modelTier:'quick',cache:false};
+let MODEL={model:'claude-haiku-5-5',effort:'low',modelTier:'quick',cache:false};
 const unq=q=>q.replace(/\\n/g,' ').replace(/\\u([\da-f]{4})/gi,(_,h)=>String.fromCharCode(parseInt(h,16))).replace(/\\(.)/g,'$1');
+const PLAIN={modelTier:'quick',cache:false},SURE=['not_granted','sampling_disabled','session_expired','rate_limited','cancelled','not_declared','capability_disabled','capability_removed'];
 const said=t=>{const m=/"say"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(t);return m?unq(m[1]).trim():''};
-async function ask(input,p){ctl=new AbortController();const id=run,r=await sample(input,{...MODEL,signal:ctl.signal,onText:({text})=>{const s=said(text);if(s&&run===id)speak(p,s)}});
+async function ask(input,p){const id=run;ctl=new AbortController();const {signal}=ctl,call=async m=>{const r=await sample(input,{...m,signal,onText:({text})=>{const s=said(text);if(s&&run===id)speak(p,s)}});if(!said(r.text)&&(/[{}]/.test(r.text)||!r.text.trim()))throw {code:'invalid_json',message:r.text.slice(0,120)};return r};
+ // One second try, without naming a model, if the first fails for a reason that asking differently can fix.
+ let r;try{r=await call(MODEL)}catch(e){console.warn('First try failed',e?.code,e?.message||e);if(SURE.includes(e?.code)||run!==id)throw e;r=await call(PLAIN);if(e?.code!=='invalid_json')MODEL=PLAIN}
+
  if(!S?.voice){if(S)S.voice=r.modelApplied||r.modelTierApplied;console.info('Answered by',r.modelApplied||r.modelTierApplied)}
- const s=said(r.text);if(!s)throw {code:'invalid_json'};let j={};try{j=JSON.parse(r.text.slice(r.text.indexOf('{'),r.text.lastIndexOf('}')+1))}catch{}
+ const s=said(r.text)||r.text.trim().replace(/^"|"$/g,'').slice(0,300);let j={};try{j=JSON.parse(r.text.slice(r.text.indexOf('{'),r.text.lastIndexOf('}')+1))}catch{}
  const n=k=>clamp(Math.round(Number(j[k]??RegExp('"'+k+'"\\s*:\\s*\\+?(-?\\d+)').exec(r.text)?.[1])||0),-22,22);return {say:s,why:String(j.why||'').slice(0,140),dt:n('trust'),dx:n('other')}}
 const TROUBLE={not_granted:'This page is not allowed to use Claude, so nobody can answer. Reload it and choose Allow.',sampling_disabled:'Claude is not available on this account, so nobody can answer.',session_expired:'You have been signed out. Sign in to Claude, then send it again.',rate_limited:'You have reached a Claude usage limit. Wait a while, then send it again. No time was used.',refused:'It would not answer that. Say it another way. No time was used.'};
-const trouble=e=>TROUBLE[e?.code]||'The line dropped. No time was used. Send it again.';
+const trouble=e=>TROUBLE[e?.code]||`The line dropped (${String(e?.code||e?.name||'unknown')}${e?.message?': '+String(e.message).slice(0,110):''}). No time was used. Send it again.`;
 
 async function opening(){const id=run;busy=true;S.note='';draw();const p=line('ai wait','');
  try{const r=await ask([{role:'user',content:rules()+`\n\nThe line has just connected. The clock says 85 seconds. Say your first words to the human, in character, under 18 words, ending with something they will want to answer. Reply with only JSON: {"say":"..."}`}],p);if(run!==id)return;
